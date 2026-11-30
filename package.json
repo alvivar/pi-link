@@ -1,7 +1,7 @@
 {
   "name": "pi-link",
-  "version": "0.7.0",
-  "description": "WebSocket-based inter-terminal communication for Pi. Connect multiple Pi terminals over a local link network.",
+  "version": "0.7.1",
+  "description": "Inter-agent messaging and multi-agent coordination across multiple Pi terminals over a local WebSocket link.",
   "author": "alvivar",
   "license": "MIT",
   "bin": {
@@ -21,11 +21,16 @@
   },
   "keywords": [
     "pi-package",
+    "pi-extension",
     "pi",
     "link",
     "websocket",
     "terminal",
-    "multi-agent"
+    "multi-agent",
+    "inter-agent",
+    "inter-terminal",
+    "messaging",
+    "coordination"
   ],
   "dependencies": {
     "ws": "^8.20.0"

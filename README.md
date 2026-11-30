@@ -115,7 +115,7 @@ Already inside a session? Name it from the prompt instead — `/link-connect` if
 
 ```
 > /link-name researcher
-✓ Reconnecting, requesting "researcher" (hub may assign a different name if taken)...
+✓ Reconnecting; requesting "researcher"...
 ```
 
 A client reconnects under its new name, so give it a moment before checking `/link`. Either way the name is saved with the session and comes back on resume.
@@ -217,7 +217,7 @@ Ask researcher to compact its context, preserving pending decisions, and tell me
 The tool first reports that the request was sent. **Sent does not mean accepted or finished.** A separate notification reports the outcome later. In this successful example, `<id>` stands for the request ID; the same ID connects the two messages:
 
 ```text
-Compact request sent to "researcher" [<id>]; the result will arrive as a link notification.
+Compact request sent to "researcher" [<id>]; the result will arrive as a link notification
 ```
 
 Later, on success:
@@ -352,7 +352,7 @@ Lookup is **scoped to the current cwd by default**; pass `--global` (`-g`) to co
 - **One match in scope** → resumes that session
 - **No match in scope** → creates a new session in the current cwd, and advises `--global` without claiming a session exists elsewhere.
 - **Multiple matches in scope** → prints candidates to stderr, exits 1
-- **Conflicting flags** (`--session`, `--session-id`, `--continue`, `--resume`, `--fork`, etc.) → rejected with an error
+- **Conflicting flags** (`--session`, `--session-id`, `--agent-dir`, `--continue`, `--resume`, `--fork`, etc.) → rejected with an error
 
 ### Discovering sessions
 
