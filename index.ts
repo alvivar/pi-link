@@ -874,11 +874,15 @@ export default function (pi: ExtensionAPI) {
         return true;
       }
       const targetWs = crossGroup ? undefined : hubClientByName(msg.to);
-      if (targetWs) {
+      if (targetWs?.readyState === WebSocket.OPEN) {
         targetWs.send(JSON.stringify(msg));
         return true;
       }
-      // Target not found — send error back to sender
+      // The requester may have left or renamed while compaction was running.
+      // An undeliverable answer is not an error on the compacting terminal.
+      if (msg.type === "compact_response") return false;
+
+      // Target absent or not open — report failure back to the sender
       const errText = `Terminal "${msg.to}" not found`;
       const errorMsg: LinkMessage =
         msg.type === "compact_request"
@@ -1012,18 +1016,18 @@ export default function (pi: ExtensionAPI) {
         break;
 
       case "error":
-        notify(`Link: ${msg.message}`, "error");
+        notify(msg.message, "error");
         break;
     }
   }
 
   // ── Hub: handle a new client WebSocket ───────────────────────────────────
 
-  function hubHandleClient(clientWs: WebSocket) {
+  function hubHandleClient(clientWs: WebSocket, server: WebSocketServer) {
     let clientName = "";
 
     clientWs.on("message", (raw) => {
-      if (!isRuntimeLive()) return;
+      if (!isRuntimeLive() || role !== "hub" || wss !== server) return;
       const msg = safeParse(raw.toString());
       if (!msg) return;
 
@@ -1128,8 +1132,8 @@ export default function (pi: ExtensionAPI) {
     return new Promise((resolve) => {
       // Owning the HTTP server is what makes `GET /status` possible: a port-bound
       // `WebSocketServer` builds its own and answers every plain request with 426.
-      // `ws` forwards this server's `listening` and `error`, so the election below
-      // is unchanged.
+      // The election uses ws's forwarded events. HTTP errors also need a direct
+      // listener because ws detaches its forwarding listeners on close.
       const httpServer = createServer((req, res) => {
         if (req.method === "GET" && req.url === "/status") {
           res.writeHead(200, { "content-type": "application/json" });
@@ -1189,7 +1193,7 @@ export default function (pi: ExtensionAPI) {
           clientWs.close();
           return;
         }
-        hubHandleClient(clientWs);
+        hubHandleClient(clientWs, server);
       });
 
       server.on("error", (error) => {
@@ -1197,6 +1201,7 @@ export default function (pi: ExtensionAPI) {
         // warns only after checking that this attempt still owns establishment.
         settle(false, error);
       });
+      httpServer.on("error", (error) => settle(false, error));
 
       server.on("close", () => {
         // Reached when a pending server is cancelled; a no-op once established.
@@ -1328,8 +1333,15 @@ export default function (pi: ExtensionAPI) {
       // the server's error event, which populated the optional listenError field.
       if (!connectionFailureReported && attempt.listenError) {
         connectionFailureReported = true;
+        const code = (attempt.listenError as NodeJS.ErrnoException).code;
+        const reason =
+          code === "EADDRINUSE"
+            ? "port is in use"
+            : code === "EACCES"
+              ? "permission denied"
+              : attempt.listenError.message;
         notify(
-          `Could neither join nor host the link on :${DEFAULT_PORT}. Retrying. Listen error: ${attempt.listenError.message}`,
+          `Could not join or host the link on :${DEFAULT_PORT} (${reason}); retrying...`,
           "warning",
         );
       }
@@ -1752,9 +1764,11 @@ export default function (pi: ExtensionAPI) {
 
       const target = `"${params.to}"`;
       if (!delivered) {
-        // The hub found no reachable target; a client's hub connection is not open.
+        // The roster check passed, but the target or hub connection is not open.
         const reason =
-          role === "hub" ? "target not found" : "connection to the link hub is not open";
+          role === "hub"
+            ? "target connection is not open"
+            : "connection to the link hub is not open";
         return textResult(`Failed to send to ${target}: ${reason}`, {
           to: params.to,
           error: "not_delivered",
@@ -1849,7 +1863,7 @@ export default function (pi: ExtensionAPI) {
         );
       }
       return textResult(
-        `Compact request sent to "${params.to}" [${requestId}]; the result will arrive as a link notification.`,
+        `Compact request sent to "${params.to}" [${requestId}]; the result will arrive as a link notification`,
         { to: params.to, id: requestId },
       );
     },
@@ -1991,7 +2005,7 @@ export default function (pi: ExtensionAPI) {
           newName = sessionName;
         } else {
           _ctx.ui.notify(
-            `Current name: "${terminalName}". No session name set. Usage: /link-name <name>`,
+            `No session name set (current name: "${terminalName}"); use /link-name <name>`,
             "info",
           );
           return;
@@ -2053,10 +2067,7 @@ export default function (pi: ExtensionAPI) {
         savePreference();
         pendingClientRename = true;
         ws?.close();
-        _ctx.ui.notify(
-          `Reconnecting, requesting "${newName}" (hub may assign a different name if taken)...`,
-          "info",
-        );
+        _ctx.ui.notify(`Reconnecting; requesting "${newName}"...`, "info");
       } else {
         savePreference();
         terminalName = newName;
