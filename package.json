@@ -1,6 +1,6 @@
 {
   "name": "pi-link",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Inter-agent messaging and multi-agent coordination across multiple Pi terminals over a local WebSocket link.",
   "author": "alvivar",
   "license": "MIT",
