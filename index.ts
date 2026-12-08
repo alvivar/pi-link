@@ -192,7 +192,7 @@ function messagePreview(
 ): Component {
   const hint = new Text("", 0, 0);
   return {
-    render(width: number): string[] {
+    render(width: number): readonly string[] {
       const rows = content.render(width);
       if (rows.length <= PREVIEW_ROWS) return rows;
       // Rebuilt every render so a rebound key is never shown stale; it is one short
@@ -1468,7 +1468,7 @@ export default function (pi: ExtensionAPI) {
     // Enter select instead of submit, blocking plain names without Esc.
     // Offer all groups on the link, unlike visibleTerminals, so users can join one.
     _ctx.ui.addAutocompleteProvider((current) => ({
-      getSuggestions(lines, cursorLine, cursorCol, options) {
+      async getSuggestions(lines, cursorLine, cursorCol, options) {
         const beforeCursor = lines[cursorLine].slice(0, cursorCol).trimStart();
         const match = beforeCursor.match(/^\/link-name (.*@.*)$/);
         if (match) {
