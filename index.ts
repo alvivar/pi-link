@@ -178,7 +178,7 @@ function expansionHint(dim: (text: string) => string): string {
 }
 
 /**
- * The first PREVIEW_ROWS rows of `content`, plus a hint when rows were dropped.
+ * Expandable content, initially showing PREVIEW_ROWS rows and a hint when collapsed.
  *
  * The rows come from rendering `content` at the real width, not from splitting the
  * raw string on newlines: one long logical line wraps into many visual rows, and
@@ -189,12 +189,16 @@ function expansionHint(dim: (text: string) => string): string {
 function messagePreview(
   content: Text,
   dim: (text: string) => string,
+  initialExpanded = false,
 ): Component {
   const hint = new Text("", 0, 0);
-  return {
+  let expanded = initialExpanded;
+  let canToggle = false;
+  const preview = {
     render(width: number): readonly string[] {
       const rows = content.render(width);
-      if (rows.length <= PREVIEW_ROWS) return rows;
+      canToggle = rows.length > PREVIEW_ROWS;
+      if (expanded || !canToggle) return rows;
       // Rebuilt every render so a rebound key is never shown stale; it is one short
       // line, and Text still caches the content rows, which are the expensive part.
       hint.setText(
@@ -205,11 +209,20 @@ function messagePreview(
       // The budget covers content only, so the hint may wrap rather than be cut off.
       return [...rows.slice(0, PREVIEW_ROWS), ...hint.render(width)];
     },
+    handleMouse(event: { type: string; button: string; clickCount?: number }) {
+      if (
+        !canToggle || event.type !== "click" || event.button !== "left" ||
+        (event.clickCount ?? 1) > 1
+      ) return undefined;
+      expanded = !expanded;
+      return { handled: true };
+    },
     invalidate(): void {
       content.invalidate();
       hint.invalidate();
     },
   };
+  return preview;
 }
 
 // ─── Extension ───────────────────────────────────────────────────────────────
@@ -2127,11 +2140,7 @@ export default function (pi: ExtensionAPI) {
     // component bypasses the host's box, so a link message would otherwise sit unframed
     // among framed ones. `outputPad` is the user's configured output padding.
     const box = new Box(options.outputPad, 1, (t) => theme.bg("customMessageBg", t));
-    box.addChild(
-      options.expanded
-        ? content
-        : messagePreview(content, (s) => theme.fg("muted", s)),
-    );
+    box.addChild(messagePreview(content, (s) => theme.fg("muted", s), options.expanded));
     return box;
   });
 }
