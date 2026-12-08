@@ -153,9 +153,7 @@ const useAnsi =
 const bold = (s) => (useAnsi ? `\x1b[1m${s}\x1b[22m` : s);
 const dim = (s) => (useAnsi ? `\x1b[2m${s}\x1b[22m` : s);
 
-// What `--status` prints for a field the hub could not report. Declared here,
-// above the dispatcher: the mode handlers are hoisted functions, but a `const`
-// read from one would still be in its temporal dead zone when dispatch runs.
+// What `--status` prints for a field the hub could not report.
 const UNKNOWN = "?";
 
 function relTime(d) {
@@ -490,9 +488,6 @@ for (let i = 0; i < rawArgs.length; i++) {
 // ── Post-parse validation ──────────────────────────────────────────────────
 
 if (state.mode === "resolve") {
-  if (state.resolveName === null) {
-    fail(`--resolve requires a name argument.\n  Usage: pi-link --resolve <name> [--global|-g]`);
-  }
   const normalized = normalizeName(state.resolveName);
   if (!normalized) {
     fail(`--resolve requires a non-empty name argument.\n  Usage: pi-link --resolve <name> [--global|-g]`);
@@ -513,32 +508,6 @@ if (state.mode === "launcher") {
     fail(`Session name cannot be empty.\n  Usage: pi-link <name> [--global|-g] [pi flags...]`);
   }
   state.launcherName = normalized;
-}
-
-// ── Dispatch ───────────────────────────────────────────────────────────────
-
-switch (state.mode) {
-  case null:
-  case "help":
-    printHelp();
-    process.exit(0);
-  case "version":
-    printVersion();
-    process.exit(0);
-  case "list":
-    await runList(state);
-    break;
-  case "status":
-    await runStatus(state);
-    break;
-  case "resolve":
-    await runResolve(state);
-    break;
-  case "launcher":
-    await runLauncher(state);
-    break;
-  default:
-    fail(`Internal error: unknown mode ${state.mode}`);
 }
 
 // ── Mode handlers ──────────────────────────────────────────────────────────
@@ -771,4 +740,28 @@ async function runLauncher(state) {
     console.error(`Failed to start pi: ${err.message}`);
     process.exit(1);
   });
+}
+
+// ── Dispatch ───────────────────────────────────────────────────────────────
+
+switch (state.mode) {
+  case null:
+  case "help":
+    printHelp();
+    process.exit(0);
+  case "version":
+    printVersion();
+    process.exit(0);
+  case "list":
+    await runList(state);
+    break;
+  case "status":
+    await runStatus(state);
+    break;
+  case "resolve":
+    await runResolve(state);
+    break;
+  case "launcher":
+    await runLauncher(state);
+    break;
 }
