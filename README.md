@@ -354,6 +354,8 @@ Lookup is **scoped to the current cwd by default**; pass `--global` (`-g`) to co
 - **Multiple matches in scope** → prints candidates to stderr, exits 1
 - **Conflicting flags** (`--session`, `--session-id`, `--agent-dir`, `--continue`, `--resume`, `--fork`, etc.) → rejected with an error
 
+After starting with `pi-link <name>`, `/new` creates a separate session without inheriting the wrapper's name, avoiding a second session with the same lookup name.
+
 ### Discovering sessions
 
 `pi-link --list` shows pi-link sessions in the current cwd; `pi-link --list --global` (or `-g`) lists them across all directories. Sorted by last activity — starting a session with the same name it already has does not bump recency; only real activity (messages, tool calls, edits, name changes) does.
