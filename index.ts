@@ -494,6 +494,8 @@ export default function (pi: ExtensionAPI) {
 
   function scheduleStartupConnect() {
     if (startupConnectTimer) clearTimeout(startupConnectTimer);
+    // Let the host finish its startup cycle before WebSocket callbacks run;
+    // this deferral is part of the stale-context startup fix from 0.1.10.
     startupConnectTimer = setTimeout(() => {
       startupConnectTimer = null;
       if (!disposed && ctx) void initialize();
@@ -514,7 +516,6 @@ export default function (pi: ExtensionAPI) {
   function flushInbox() {
     flushTimer = null;
     if (inbox.length === 0) return;
-    if (!ctx) return;
 
     // Compacting: hold everything and return WITHOUT rescheduling. releaseInbox()
     // schedules delivery once both gates clear; retrying this flush would learn
