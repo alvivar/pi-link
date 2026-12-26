@@ -116,6 +116,8 @@ type LinkStatus =
   | { kind: "idle"; since: number }
   | { kind: "thinking"; since: number }
   | { kind: "compacting"; since: number }
+  | { kind: "aborted"; since: number }
+  | { kind: "error"; since: number }
   | { kind: "tool"; toolName: string; since: number };
 
 type ContextSnapshot = { tokens: number | null; contextWindow: number };
@@ -272,6 +274,8 @@ export default function (pi: ExtensionAPI) {
   let agentRunning = false; // agent_start until agent_settled, not until agent_end
   let compactRunning = false; // gate held while running a remote compaction request
   // The one remote compaction request this terminal holds, from receipt until it is
+  let lastStopReason: string | undefined;
+  let restingKind: "idle" | "aborted" | "error" = "idle";
   // answered. compactWaitTimer is set exactly while it waits to start.
   let remoteCompact: CompactRequestMsg | null = null;
   let compactWaitTimer: ReturnType<typeof setTimeout> | undefined;
@@ -358,15 +362,18 @@ export default function (pi: ExtensionAPI) {
 
   function deriveStatus(): LinkStatus {
     // Highest precedence, so that reporting "compacting" and deferring delivery are
-    // the same condition rather than two that can disagree. In reachable states it
-    // competes only with "idle" — a compaction runs with no tool and no agent run —
-    // but where it could overlap, the gate is the more actionable fact: work sent
-    // here waits, and so does a link_compact request.
+    // the same condition: work sent here waits, and so does a link_compact request.
     if (compactionGated()) return { kind: "compacting", since: stateSince };
     const tool = displayedTool();
     if (tool) return { kind: "tool", toolName: tool, since: stateSince };
     if (agentRunning) return { kind: "thinking", since: stateSince };
-    return { kind: "idle", since: stateSince };
+    return { kind: restingKind, since: stateSince };
+  }
+
+  function clearRestingStatus() {
+    const before = statusIdentity(deriveStatus());
+    restingKind = "idle";
+    if (statusIdentity(deriveStatus()) !== before) stateSince = Date.now();
   }
 
   /**
@@ -614,7 +621,7 @@ export default function (pi: ExtensionAPI) {
    * rescheduling, and strands the inbox with no release left.
    */
   function releaseInbox() {
-    if (!localCompacting && !compactRunning && inbox.length > 0) {
+    if (!compactionGated() && inbox.length > 0) {
       scheduleFlush(FLUSH_DELAY_MS);
     }
   }
@@ -1293,6 +1300,7 @@ export default function (pi: ExtensionAPI) {
 
         if (!manuallyDisconnected) {
           notify("Disconnected from the link hub; reconnecting...", "warning");
+        lastPushedStatus = null;
           scheduleReconnect();
         }
       });
@@ -1300,7 +1308,6 @@ export default function (pi: ExtensionAPI) {
       socket.on("error", () => {
         settle(false);
         socket.close();
-        lastPushedStatus = null;
       });
     });
   }
@@ -1581,6 +1588,8 @@ export default function (pi: ExtensionAPI) {
     // AgentSession.prompt() refuses to run during compaction, and the only caller
     // of pi.sendMessage here — flushInbox() — is itself gated, so nothing can start
     // a run mid-compaction. Another extension calling pi.sendMessage with
+    restingKind = "idle";
+    lastStopReason = undefined;
     // triggerTurn: true would void that: its message starts a run during a
     // compaction, agent_start clears this flag, and delivery reopens into a
     // compaction that is still rebuilding context.
@@ -1619,6 +1628,7 @@ export default function (pi: ExtensionAPI) {
     // Tokens just dropped sharply — force a push so peers see the new context.
     pushStatus(true);
   });
+    clearRestingStatus(); // before releasing the gate publishes the underlying status
 
   pi.on("model_select", async () => {
     pushStatus(true); // the window, and so the usage percentage, belongs to the model
@@ -1634,6 +1644,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_execution_start", async (event) => {
+    clearRestingStatus();
     const before = statusIdentity(deriveStatus());
     activeTools.set(event.toolCallId, event.toolName);
     if (statusIdentity(deriveStatus()) !== before) stateSince = Date.now();
@@ -1647,17 +1658,17 @@ export default function (pi: ExtensionAPI) {
     pushStatus();
   });
 
-  pi.on("agent_end", async () => {
+  pi.on("agent_end", async (event) => {
     const before = statusIdentity(deriveStatus());
-    // agentRunning deliberately survives this event. Pi may still auto-retry, run an
-    // automatic compaction, or drain a queued continuation, all inside the same run;
-    // reporting idle here would advertise a terminal that is still working.
+    // Keep thinking across retries, automatic compaction and continuations.
+    // Each attempt replaces the previous result; only settlement publishes it.
+    lastStopReason = event.messages.findLast((m) => m.role === "assistant")?.stopReason;
     activeTools.clear(); // defensive: an unmatched end would otherwise pin the status
     if (statusIdentity(deriveStatus()) !== before) stateSince = Date.now();
     pushStatus();
   });
 
-  pi.on("agent_settled", async (_event, settledCtx) => {
+  pi.on("agent_settled", async (event, settledCtx) => {
     // The authoritative end of a run: Pi emits this once no retry, compaction or
     // queued continuation is left. It can still be followed immediately by a new run
     // another extension started during settlement, whose agent_start already set the
@@ -1670,6 +1681,12 @@ export default function (pi: ExtensionAPI) {
     pushStatus();
   });
 
+    // Pi 1.1.0+ reports an explicit session.abort() even if the last message was an error.
+    if ((event as { aborted?: boolean }).aborted === true || lastStopReason === "aborted") {
+      restingKind = "aborted";
+    } else {
+      restingKind = lastStopReason === "error" ? "error" : "idle";
+    }
   // ── Tool helpers ──────────────────────────────────────────────────────────
 
   function textResult(text: string, details: Record<string, unknown> = {}) {

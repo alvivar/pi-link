@@ -612,13 +612,9 @@ function isTerminalEntry(entry) {
   if (typeof entry.name !== "string") return false;
   // `status` and `sinceSeconds` are one optional pair: both or neither.
   //
-  // The value is checked for shape, not vocabulary. `idle`/`thinking`/
-  // `compacting`/`tool:<name>` are today's kinds, but that set has already grown
-  // once (`compacting`, in 0.3.0) and the CLI never branches on it — it
-  // only prints it. Freezing the list here would make a newer hub's fifth kind
-  // reject the whole payload, and only while some terminal happened to be in that
-  // state: an intermittent failure telling the user to update. An empty string is
-  // still rejected, because it renders as a blank cell with a bare duration.
+  // Check shape, not vocabulary: the CLI only prints the status. A fixed list
+  // would reject the entire payload whenever a newer hub reports a new kind.
+  // An empty string would leave a blank cell with a bare duration.
   const hasStatus = "status" in entry;
   if (hasStatus !== ("sinceSeconds" in entry)) return false;
   if (hasStatus && (typeof entry.status !== "string" || entry.status === "" || typeof entry.sinceSeconds !== "number")) {

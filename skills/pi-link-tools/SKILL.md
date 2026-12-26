@@ -9,7 +9,8 @@ pi-link connects Pi terminals on this machine. Each terminal has its own convers
 
 ## Who is there: `link_list`
 
-- Takes no arguments. Lists the terminals in your group with status (`idle`, `thinking`, `compacting`, `tool:<name>`), cwd and context usage as tokens used/window. Your own entry is marked `(you)`; that name is how others reach you.
+- Takes no arguments. Lists the terminals in your group with status (`idle`, `thinking`, `tool:<name>`, `compacting`, `aborted`, `error`), cwd and context usage as tokens used/window. Your own entry is marked `(you)`; that name is how others reach you.
+- `aborted` and `error` describe how the last run settled; the terminal is still free for `link_send` and `link_compact`.
 - Values are snapshots: an idle terminal may be busy by your next call. A missing status or `?` usage means unknown, not idle or empty; usage is often unknown right after a compaction. `compacting` means incoming messages and outcomes are held; it does not prove compaction is still running.
 - The group is the text after the first `@` in a name; an absent or empty group suffix means the shared ungrouped group. The tools only see and reach your own group. Groups filter visibility; they are not access or trust boundaries.
 
