@@ -1300,6 +1300,7 @@ export default function (pi: ExtensionAPI) {
       socket.on("error", () => {
         settle(false);
         socket.close();
+        lastPushedStatus = null;
       });
     });
   }
