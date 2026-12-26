@@ -138,11 +138,14 @@ function normalizePath(p) {
 // (case-insensitive on Windows) but display preserves original casing.
 function displayPath(p) {
   if (!p) return p;
-  const home = homedir();
-  const normP = normalizePath(p);
-  const normHome = normalizePath(home);
-  if (normP === normHome) return "~";
-  if (normP.startsWith(normHome + "/")) return "~" + p.slice(home.length).replace(/\\/g, "/");
+  const clean = (path) => path.replace(/[/\\]+/g, "/").replace(/\/$/, "");
+  const home = clean(homedir());
+  const path = clean(p);
+  const win = process.platform === "win32";
+  const homeKey = win ? home.toLowerCase() : home;
+  const pathKey = win ? path.toLowerCase() : path;
+  if (pathKey === homeKey) return "~";
+  if (pathKey.startsWith(homeKey + "/")) return "~" + path.slice(home.length);
   return p;
 }
 
@@ -394,7 +397,6 @@ for (let i = 0; i < rawArgs.length; i++) {
       rejectManagedFlag(token);
       state.piPassthrough.push(token);
     }
-    i = rawArgs.length;
     break;
   }
 

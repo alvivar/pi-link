@@ -16,6 +16,8 @@ import {
   keyText,
   type ExtensionAPI,
   type ExtensionContext,
+  type Theme,
+  type ThemeColor,
 } from "@earendil-works/pi-coding-agent";
 import { Box, Text, type Component } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -44,7 +46,7 @@ const CONNECT_HANDSHAKE_TIMEOUT_MS = 5_000;
 const FLUSH_DELAY_MS = 200;
 const BATCH_MAX_ITEMS = 20;
 const BATCH_MAX_CHARS = 16_000;
-// Visual rows of an incoming message kept while Pi's global expansion is off.
+// Visual rows of an incoming message kept while collapsed.
 const PREVIEW_ROWS = 6;
 // Consumed by harnesses that hide extension tools by default (Oh My Pi);
 // ignored by Pi, whose ToolDefinition has no such field.
@@ -114,10 +116,10 @@ interface CompactResponseMsg {
 
 type LinkStatus =
   | { kind: "idle"; since: number }
-  | { kind: "thinking"; since: number }
-  | { kind: "compacting"; since: number }
   | { kind: "aborted"; since: number }
   | { kind: "error"; since: number }
+  | { kind: "thinking"; since: number }
+  | { kind: "compacting"; since: number }
   | { kind: "tool"; toolName: string; since: number };
 
 type ContextSnapshot = { tokens: number | null; contextWindow: number };
@@ -272,10 +274,10 @@ export default function (pi: ExtensionAPI) {
 
   // Status tracking (local truth)
   let agentRunning = false; // agent_start until agent_settled, not until agent_end
-  let compactRunning = false; // gate held while running a remote compaction request
-  // The one remote compaction request this terminal holds, from receipt until it is
   let lastStopReason: string | undefined;
   let restingKind: "idle" | "aborted" | "error" = "idle";
+  let compactRunning = false; // gate held while running a remote compaction request
+  // The one remote compaction request this terminal holds, from receipt until it is
   // answered. compactWaitTimer is set exactly while it waits to start.
   let remoteCompact: CompactRequestMsg | null = null;
   let compactWaitTimer: ReturnType<typeof setTimeout> | undefined;
@@ -478,12 +480,11 @@ export default function (pi: ExtensionAPI) {
     return `${n}`;
   }
 
-  function formatContext(c: ContextSnapshot | null | undefined): string {
-    if (!c) return "";
+  function contextDisplay(c: ContextSnapshot) {
     const window = formatTokens(c.contextWindow);
-    if (c.tokens === null) return `?/${window}`;
+    if (c.tokens === null) return { text: `?/${window}`, percent: null };
     const percent = Math.round((c.tokens / c.contextWindow) * 100);
-    return `${formatTokens(c.tokens)}/${window} (${percent}%)`;
+    return { text: `${formatTokens(c.tokens)}/${window} (${percent}%)`, percent };
   }
 
   function getStatusFor(name: string): LinkStatus | null {
@@ -502,12 +503,15 @@ export default function (pi: ExtensionAPI) {
   }
 
   function shortenPath(cwd: string): string {
-    const home = os.homedir().replace(/\\/g, "/");
-    const normalized = cwd.replace(/\\/g, "/");
-    if (normalized === home) return "~";
-    if (normalized.startsWith(home + "/"))
-      return "~" + normalized.slice(home.length);
-    return normalized;
+    const clean = (path: string) => path.replace(/[/\\]+/g, "/").replace(/\/$/, "");
+    const home = clean(os.homedir());
+    const path = clean(cwd);
+    const win = process.platform === "win32";
+    const homeKey = win ? home.toLowerCase() : home;
+    const pathKey = win ? path.toLowerCase() : path;
+    if (pathKey === homeKey) return "~";
+    if (pathKey.startsWith(homeKey + "/")) return "~" + path.slice(home.length);
+    return cwd.replace(/\\/g, "/");
   }
 
   // ── Startup connect ──────────────────────────────────────────────────────
@@ -1296,11 +1300,11 @@ export default function (pi: ExtensionAPI) {
         terminalStatuses.clear();
         terminalCwds.clear();
         terminalContexts.clear();
+        lastPushedStatus = null;
         updateStatus();
 
         if (!manuallyDisconnected) {
           notify("Disconnected from the link hub; reconnecting...", "warning");
-        lastPushedStatus = null;
           scheduleReconnect();
         }
       });
@@ -1584,12 +1588,12 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_start", async () => {
     const before = statusIdentity(deriveStatus());
     agentRunning = true;
+    restingKind = "idle";
+    lastStopReason = undefined;
     // Safe only under the current deployment, not by Pi's guarantees:
     // AgentSession.prompt() refuses to run during compaction, and the only caller
     // of pi.sendMessage here — flushInbox() — is itself gated, so nothing can start
     // a run mid-compaction. Another extension calling pi.sendMessage with
-    restingKind = "idle";
-    lastStopReason = undefined;
     // triggerTurn: true would void that: its message starts a run during a
     // compaction, agent_start clears this flag, and delivery reopens into a
     // compaction that is still rebuilding context.
@@ -1624,11 +1628,11 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("session_compact", async () => {
+    clearRestingStatus(); // before releasing the gate publishes the underlying status
     setCompacting(false); // compaction succeeded
     // Tokens just dropped sharply — force a push so peers see the new context.
     pushStatus(true);
   });
-    clearRestingStatus(); // before releasing the gate publishes the underlying status
 
   pi.on("model_select", async () => {
     pushStatus(true); // the window, and so the usage percentage, belongs to the model
@@ -1640,11 +1644,11 @@ export default function (pi: ExtensionAPI) {
     // finish and answer.
     const waiting = dropWaitingRemoteCompact();
     if (waiting) answerCompact(waiting, false, "tree_navigated");
+    clearRestingStatus();
     pushStatus(true); // context usage belongs to the active branch
   });
 
   pi.on("tool_execution_start", async (event) => {
-    clearRestingStatus();
     const before = statusIdentity(deriveStatus());
     activeTools.set(event.toolCallId, event.toolName);
     if (statusIdentity(deriveStatus()) !== before) stateSince = Date.now();
@@ -1677,16 +1681,16 @@ export default function (pi: ExtensionAPI) {
     if (!settledCtx.isIdle()) return;
     const before = statusIdentity(deriveStatus());
     agentRunning = false;
-    if (statusIdentity(deriveStatus()) !== before) stateSince = Date.now();
-    pushStatus();
-  });
-
     // Pi 1.1.0+ reports an explicit session.abort() even if the last message was an error.
     if ((event as { aborted?: boolean }).aborted === true || lastStopReason === "aborted") {
       restingKind = "aborted";
     } else {
       restingKind = lastStopReason === "error" ? "error" : "idle";
     }
+    if (statusIdentity(deriveStatus()) !== before) stateSince = Date.now();
+    pushStatus();
+  });
+
   // ── Tool helpers ──────────────────────────────────────────────────────────
 
   function textResult(text: string, details: Record<string, unknown> = {}) {
@@ -1822,7 +1826,7 @@ export default function (pi: ExtensionAPI) {
           : dim("...");
       const text =
         theme.fg("toolTitle", theme.bold("link_send ")) +
-        theme.fg("accent", args.to) +
+        theme.fg("accent", typeof args.to === "string" ? args.to : "...") +
         "\n  " +
         preview;
       return new Text(text, 0, 0);
@@ -1902,7 +1906,7 @@ export default function (pi: ExtensionAPI) {
 
     renderCall(args, theme, context) {
       let text = theme.fg("toolTitle", theme.bold("link_compact "));
-      text += theme.fg("accent", String(args.to));
+      text += theme.fg("accent", typeof args.to === "string" ? args.to : "...");
       const dim = (t: string) => theme.fg("dim", t);
       if (typeof args.instructions === "string")
         text +=
@@ -1917,6 +1921,80 @@ export default function (pi: ExtensionAPI) {
       renderIconResult(result, theme, context),
   });
 
+  type TerminalList = {
+    terminals: string[];
+    statuses?: Record<string, string>;
+    cwds?: Record<string, string>;
+    contexts?: Record<string, ContextSnapshot>;
+    self?: string;
+    role?: string;
+  };
+
+  function captureTerminalList() {
+    // Keyed by terminal name, so no prototype (see the welcome snapshots).
+    const statuses: Record<string, string> = Object.create(null);
+    const cwds: Record<string, string> = Object.create(null);
+    const contexts: Record<string, ContextSnapshot> = Object.create(null);
+    const terminals = visibleTerminals();
+    for (const name of terminals) {
+      const status = getStatusFor(name);
+      if (status) statuses[name] = formatStatus(status);
+      const cwd = getCwdFor(name);
+      if (cwd) cwds[name] = cwd;
+      const context = getContextFor(name);
+      if (context) contexts[name] = context;
+    }
+    return { terminals, statuses, cwds, contexts, self: terminalName, role };
+  }
+
+  // The model gets absolute paths. Both user views shorten them, even without color.
+  function renderTerminalList(details: TerminalList, target: "model" | "plain" | Theme) {
+    const theme = typeof target === "string" ? undefined : target;
+    const fg = (color: ThemeColor, text: string) => theme ? theme.fg(color, text) : text;
+
+    // JSON reloads the maps with Object.prototype; names like "constructor" are valid.
+    function entry<T>(map: Record<string, T> | undefined, name: string) {
+      return map && Object.hasOwn(map, name) ? map[name] : undefined;
+    }
+
+    // Saved results carry the formatted status, not a structured LinkStatus.
+    function renderStatus(status: string) {
+      if (!theme) return status;
+      const duration = status.match(/ (\([^()]+\))$/);
+      const label = duration ? status.slice(0, duration.index) : status;
+      if (label === "idle") return fg("dim", status);
+      const color = label === "error" ? "error"
+        : label === "compacting" || label === "aborted" ? "warning"
+        : "success";
+      return fg(color, label) + (duration ? " " + fg("dim", duration[1]) : "");
+    }
+
+    const rows = details.terminals.map((name) => {
+      let line = "  " + fg("dim", "• ");
+      line += name === details.self
+        ? fg("accent", name) + fg("muted", " (you)")
+        : fg("text", name);
+
+      const status = entry(details.statuses, name);
+      if (status) line += "  " + renderStatus(status);
+      const context = entry(details.contexts, name);
+      if (context) {
+        const { text, percent } = contextDisplay(context);
+        const color = percent === null || percent <= 70 ? "dim" : percent <= 90 ? "warning" : "error";
+        line += fg("dim", "  · ") + fg(color, text);
+      }
+      const cwd = entry(details.cwds, name);
+      if (cwd) line += "\n    " + fg("dim", "cwd: " + (target === "model" ? cwd : shortenPath(cwd)));
+      return line;
+    });
+    if (target === "model") return "Connected terminals:\n" + rows.join("\n");
+
+    const count = rows.length;
+    const title = theme ? theme.fg("toolTitle", theme.bold("link ")) : "link ";
+    const header = title + fg("muted", `(${details.role}) · ${count} terminal${count !== 1 ? "s" : ""}`);
+    return [header, ...rows].join("\n");
+  }
+
   pi.registerTool({
     ...TOP_LEVEL_TOOL,
     name: "link_list",
@@ -1928,73 +2006,17 @@ export default function (pi: ExtensionAPI) {
     async execute() {
       if (role === "disconnected") return notConnectedResult();
 
-      // Keyed by terminal name, so no prototype (see the welcome snapshots).
-      const statuses: Record<string, string> = Object.create(null);
-      const cwds: Record<string, string> = Object.create(null);
-      const contexts: Record<string, ContextSnapshot> = Object.create(null);
-      const visible = visibleTerminals();
-      const list = visible
-        .map((name) => {
-          const status = getStatusFor(name);
-          const statusStr = status ? formatStatus(status) : "";
-          if (statusStr) statuses[name] = statusStr;
-          const cwd = getCwdFor(name);
-          if (cwd) cwds[name] = cwd;
-          const context = getContextFor(name);
-          if (context) contexts[name] = context;
-          const ctxStr = formatContext(context);
-          const marker = name === terminalName ? " (you)" : "";
-          let line = `  \u2022 ${name}${marker}${statusStr ? "  " + statusStr : ""}`;
-          if (ctxStr) line += `  \u00b7 ${ctxStr}`;
-          if (cwd) line += `\n    cwd: ${cwd}`;
-          return line;
-        })
-        .join("\n");
-
-      return textResult(`Connected terminals:\n${list}`, {
-        terminals: visible,
-        statuses,
-        cwds,
-        contexts,
-        self: terminalName,
-        role,
-      });
+      const details = captureTerminalList();
+      return textResult(renderTerminalList(details, "model"), details);
     },
 
     renderResult(result, _options, theme) {
-      const details = result.details as
-        | {
-            terminals?: string[];
-            statuses?: Record<string, string>;
-            cwds?: Record<string, string>;
-            contexts?: Record<string, ContextSnapshot>;
-            self?: string;
-            role?: string;
-          }
-        | undefined;
+      const details = result.details as TerminalList | undefined;
       if (!details?.terminals) {
         const txt = result.content[0];
         return new Text(txt?.type === "text" ? txt.text : "", 0, 0);
       }
-
-      let text = theme.fg("toolTitle", theme.bold("link "));
-      text += theme.fg("muted", `(${details.role}) `);
-      const count = details.terminals.length;
-      text += theme.fg("accent", `${count} terminal${count !== 1 ? "s" : ""}`);
-      for (const name of details.terminals) {
-        const isSelf = name === details.self;
-        const status = details.statuses?.[name] ?? "";
-        const cwd = details.cwds?.[name];
-        const ctxStr = formatContext(details.contexts?.[name]);
-        const nameStr = isSelf ? `\u2022 ${name} (you)` : `\u2022 ${name}`;
-        text +=
-          "\n  " +
-          (isSelf ? theme.fg("accent", nameStr) : theme.fg("text", nameStr)) +
-          (status ? "  " + theme.fg("dim", status) : "") +
-          (ctxStr ? theme.fg("dim", "  \u00b7 " + ctxStr) : "");
-        if (cwd) text += "\n    " + theme.fg("dim", `cwd: ${shortenPath(cwd)}`);
-      }
-      return new Text(text, 0, 0);
+      return new Text(renderTerminalList(details, theme), 0, 0);
     },
   });
 
@@ -2007,22 +2029,12 @@ export default function (pi: ExtensionAPI) {
         _ctx.ui.notify("Not connected to the link", "warning");
         return;
       }
-      const visible = visibleTerminals();
-      const lines = visible.map((name) => {
-        const status = getStatusFor(name);
-        const statusStr = status ? formatStatus(status) : "";
-        const cwd = getCwdFor(name);
-        const ctxStr = formatContext(getContextFor(name));
-        const marker = name === terminalName ? " (you)" : "";
-        let line = `${name}${marker}${statusStr ? ": " + statusStr : ""}`;
-        if (ctxStr) line += ` \u00b7 ${ctxStr}`;
-        if (cwd) line += `\n  cwd: ${shortenPath(cwd)}`;
-        return line;
-      });
-      _ctx.ui.notify(
-        `Link: ${terminalName} (${role}) · ${visible.length} online\n${lines.join("\n")}`,
-        "info",
-      );
+      const details = captureTerminalList();
+      // Pi wraps info notices in dim, which can set SGR 2. A foreground alone won't clear it.
+      const text = _ctx.mode === "tui"
+        ? "\x1b[22m" + renderTerminalList(details, _ctx.ui.theme)
+        : renderTerminalList(details, "plain");
+      _ctx.ui.notify(text, "info");
     },
   });
 

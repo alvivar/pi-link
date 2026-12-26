@@ -104,10 +104,10 @@ The first one to start becomes the hub; the second joins it. **In Terminal 1**, 
 
 ```
 > /link
-⚡ Link: builder (hub) · 2 online
-  builder (you): idle (5s) · 45K/272K (17%)
+link (hub) · 2 terminals
+  • builder (you)  idle (5s)  · 45K/272K (17%)
     cwd: ~/my-project
-  researcher: idle (12s) · 80K/272K (29%)
+  • researcher  idle (12s)  · 80K/272K (29%)
     cwd: ~/my-project
 ```
 
@@ -171,7 +171,7 @@ Targets are pre-validated against the terminals in your group, so a definite typ
 
 Lists the connected terminals in your [group](#configuration), with status, working directory, context usage, and self-identification. Takes no parameters. Your own status and context are read when you run `link_list`; for other terminals, you see their most recently reported values, which may be slightly behind.
 
-Each terminal reports its current working directory on connect. `link_list` shows the full absolute path.
+Each terminal reports its working directory on connect. The plain-text result uses absolute paths; `link_list` in the TUI and `/link` shorten paths under your home directory to `~/...`.
 
 Each terminal also reports its LLM context usage, rendered as `45K/272K (17%)` — tokens used over the context window, with percent. Briefly after compaction it shows as `?/272K` until the next measured context value is available.
 
@@ -192,9 +192,7 @@ Pi can run tools in parallel, so `tool:<name>` names the first still-active call
 
 Both `/compact` and a `link_compact` request that has started can show `compacting` (one still waiting does not); automatic compaction shows `thinking`. While `compacting` is displayed, incoming messages are held. The state reports that hold, not proof that compaction is still running — see [Inbox](#inbox).
 
-Durations are computed at render time from a `since` timestamp - no timer traffic over the wire. Terminals that just joined with no status data yet render as blank, not fake idle.
-
-Working directories use full absolute paths in tool output. In the TUI (`/link`), paths are shortened to `~/...` when possible to keep the display compact.
+`link_list` computes durations from the `since` timestamp when you call it. No timer updates travel over the wire. A terminal that has not reported its status yet has a blank status, not `idle`.
 
 **Example output:**
 
@@ -268,7 +266,7 @@ For the tool-result fields and implementation behind these behaviors, see [Remot
 
 | Command             | Purpose                                                                                                                  |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `/link`             | Show link status (name, role, online count, agent status, context usage, and cwd per terminal)                           |
+| `/link`             | Show your role and the terminals in your group, with status, context usage and cwd as in `link_list`.                     |
 | `/link-name [name]` | Rename and save as this session's preferred link name. With no argument, adopts the Pi session name. Restored on resume. A name with `@` also sets your group; while connected, Tab after `@` completes groups. |
 | `/link-connect`     | Connect to Pi Link (works anytime, with or without `--link`)                                                             |
 | `/link-disconnect`  | Disconnect from Pi Link and suppress auto-reconnect (overrides `--link`)                                                 |
@@ -277,12 +275,12 @@ For the tool-result fields and implementation behind these behaviors, see [Remot
 
 ```
 > /link
-⚡ Link: builder (hub) · 3 online
-  builder (you): idle (12s) · 45K/272K (17%)
+link (hub) · 3 terminals
+  • builder (you)  idle (12s)  · 45K/272K (17%)
     cwd: ~/my-project
-  worker-1: thinking (3s) · ?/272K
+  • worker-1  thinking (3s)  · ?/272K
     cwd: ~/my-project
-  worker-2: tool:bash (5s) · 180K/272K (66%)
+  • worker-2  tool:bash (5s)  · 180K/272K (66%)
     cwd: ~/other-project
 
 > /link-name orchestrator
@@ -660,10 +658,10 @@ Default names are random 4-character hex IDs: `t-a1b2`, `t-c3d4`, etc.
 | State Field               | Type                                  | Purpose                                                                                                                     |
 | ------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `role`                    | `"hub" \| "client" \| "disconnected"` | Current network role                                                                                                        |
-| `lastStopReason`          | `string \| undefined`                 | Last assistant message's `stopReason` from the latest `agent_end`, if any                                                   |
-| `restingKind`             | `"idle" \| "aborted" \| "error"`      | Status shown when no compaction gate, tool call or agent run takes precedence; initially `idle`                             |
 | `connectionAttempt`       | `record \| null`                      | The one establishment attempt in flight: its shared promise plus any pending socket/server. Object identity marks the owner |
 | `agentRunning`            | `boolean`                             | Between `agent_start` and `agent_settled` — not `agent_end`; drives status only                                             |
+| `lastStopReason`          | `string \| undefined`                 | Last assistant message's `stopReason` from the latest `agent_end`, if any                                                   |
+| `restingKind`             | `"idle" \| "aborted" \| "error"`      | Status shown when no compaction gate, tool call or agent run takes precedence; initially `idle`                             |
 | `compactRunning`          | `boolean`                             | Whether a running remote request holds this terminal's delivery gate                                                        |
 | `remoteCompact`           | `object \| null`                      | The one remote request this terminal holds, waiting or running, until it is answered                                        |
 | `compactWaitTimer`        | `Timer \| undefined`                  | Next check whether the held remote request can start; set exactly while it waits                                            |
@@ -763,6 +761,10 @@ A remote compaction reports its error through `onError`, which runs `finish()`, 
 Neither the gate nor the requester's wait has a deadline. Aborting the call before the request goes out leaves the target untouched; once it is sent, the request belongs to the extension rather than the call, so a later abort changes nothing — there is no remote cancel, and the target's compaction, once started, runs to its own end.
 
 ### Rendering
+
+In the TUI, `/link` and `link_list` show the same list and reserve `accent` for your terminal name. The role, count and `(you)` marker are `muted`. Status labels use `success` for `thinking` and `tool:<name>`, `warning` for `compacting` and `aborted`, and `error` for `error`. `idle` and all durations are `dim`.
+
+Both apply the context thresholds from Pi's footer to the displayed whole percentage after rounding: `warning` above 70%, `error` above 90%, otherwise `dim`. Unknown usage is also `dim`. Outside the TUI, `/link` sends the same layout as plain text. The model always receives plain text from `link_list`, with absolute paths.
 
 Delivered link batches render with a styled `⚡` prefix using the theme's accent color, followed by the batch's own `[Link: N message(s) received]` header; a message restored from an older session that carries a sender keeps it as `⚡ [<sender>]`. In batches, sender attribution lives in the `From "name":` blocks inside the message body, not in the prefix, and a `link_compact` outcome line has no sender. The link status text in Pi's footer uses `theme.fg("dim", ...)` to match Pi's standard footer styling.
 
