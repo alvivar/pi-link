@@ -6,6 +6,22 @@ This changelog is based on the git history from `2026-03-21` (initial commit) th
 
 ---
 
+## 0.8.0 — 2026-12-25
+
+### Added
+
+- **`link_list`, `/link` and `pi-link --status` now distinguish interrupted and failed runs from `idle`.** After any automatic retries, `aborted` marks an interrupted run and `error` a model or provider failure. Both leave the terminal free for messages and compaction.
+
+### Changed
+
+- **`/link` and `link_list` share the same TUI layout and colors.** They highlight your terminal, active work, compaction holds and failed or interrupted runs. Context usage takes the warning color above 70% and the error color above 90%, based on the displayed percentage. `/link` stays plain text outside the TUI, and the model still receives plain text from `link_list`.
+
+### Fixed
+
+- **A terminal promoted to hub no longer skips a status update after losing its connection.** If its status changed while disconnected, peers could miss the next change back to the status it last sent to the old hub.
+
+---
+
 ## 0.7.2 — 2026-12-07
 
 ### Fixed
